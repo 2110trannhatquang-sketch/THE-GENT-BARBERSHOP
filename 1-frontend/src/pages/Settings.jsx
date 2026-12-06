@@ -1,14 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Save, RotateCcw, CheckCircle2 } from "lucide-react";
 import {
   DEFAULT_SHOP_SETTINGS,
   getShopSettings,
-  saveShopSettings
+  saveShopSettings,
+  syncSettingsFromMysql
 } from "../store";
 
 export default function Settings() {
   const [form, setForm] = useState(getShopSettings);
   const [savedNotice, setSavedNotice] = useState("");
+
+  useEffect(() => {
+    syncSettingsFromMysql().then(setForm);
+  }, []);
 
   const handleSubmit = (e) => {
     e.preventDefault();

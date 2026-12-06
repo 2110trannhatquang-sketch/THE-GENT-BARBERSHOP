@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ShoppingBag,
@@ -25,14 +25,25 @@ import {
   getBarbers,
   getAppointments,
   getOrders,
-  getShopSettings
+  getShopSettings,
+  syncAppointmentsFromMysql,
+  syncBarbersFromMysql,
+  syncOrdersFromMysql,
+  syncSettingsFromMysql
 } from "../store";
 
 export default function Dashboard() {
-  const [appointments] = useState(getAppointments);
-  const [orders] = useState(getOrders);
-  const [settings] = useState(getShopSettings);
-  const [barbers] = useState(getBarbers);
+  const [appointments, setAppointments] = useState(getAppointments);
+  const [orders, setOrders] = useState(getOrders);
+  const [settings, setSettings] = useState(getShopSettings);
+  const [barbers, setBarbers] = useState(getBarbers);
+
+  useEffect(() => {
+    syncAppointmentsFromMysql().then(setAppointments);
+    syncOrdersFromMysql().then(setOrders);
+    syncSettingsFromMysql().then(setSettings);
+    syncBarbersFromMysql().then(setBarbers);
+  }, []);
 
   const stats = useMemo(() => {
     const serviceRevenue = appointments

@@ -181,14 +181,94 @@ const sendToApi = (path, method, body) => {
     if (token && token !== "local-admin-token") {
       headers.Authorization = `Bearer ${token}`;
     }
-    fetch(`${API_BASE}${path}`, {
+    return fetch(`${API_BASE}${path}`, {
       method,
       headers,
       body: body !== undefined ? JSON.stringify(body) : undefined
-    }).catch(() => {});
+    }).catch(() => null);
   } catch {
-    // Fallback to localStorage seamlessly when backend/MySQL is offline
+    return Promise.resolve(null);
   }
+};
+
+const fetchFromApi = async (path) => {
+  try {
+    const token = localStorage.getItem("salon_token");
+    const headers = {};
+    if (token && token !== "local-admin-token") {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_BASE}${path}`, { headers });
+    if (!res.ok) return null;
+    const json = await res.json();
+    return json?.success ? json.data : null;
+  } catch {
+    return null;
+  }
+};
+
+export const syncSettingsFromMysql = async () => {
+  const data = await fetchFromApi("/settings");
+  if (data) {
+    const next = { ...DEFAULT_SHOP_SETTINGS, ...data };
+    writeJson(STORAGE_KEYS.SETTINGS, next);
+    return next;
+  }
+  return getShopSettings();
+};
+
+export const syncProductsFromMysql = async () => {
+  const data = await fetchFromApi("/products");
+  if (Array.isArray(data) && data.length > 0) {
+    const normalized = data.map((p) => ({
+      ...p,
+      price: Number(p.price || 0),
+      stock: Number(p.stock || 0)
+    }));
+    saveProducts(normalized);
+    return normalized;
+  }
+  return getProducts();
+};
+
+export const syncOrdersFromMysql = async () => {
+  const data = await fetchFromApi("/orders");
+  if (Array.isArray(data) && data.length > 0) {
+    const normalized = data.map((o) => ({
+      ...o,
+      total: Number(o.total || 0),
+      items: (o.items || []).map((i) => ({
+        ...i,
+        price: Number(i.price || 0),
+        quantity: Number(i.quantity || 1)
+      }))
+    }));
+    saveOrders(normalized);
+    return normalized;
+  }
+  return getOrders();
+};
+
+export const syncAppointmentsFromMysql = async () => {
+  const data = await fetchFromApi("/appointments/public");
+  if (Array.isArray(data) && data.length > 0) {
+    const normalized = data.map((a) => ({
+      ...a,
+      amount: Number(a.amount || 0)
+    }));
+    saveAppointments(normalized);
+    return normalized;
+  }
+  return getAppointments();
+};
+
+export const syncBarbersFromMysql = async () => {
+  const data = await fetchFromApi("/staff/public");
+  if (Array.isArray(data) && data.length > 0) {
+    saveBarbers(data);
+    return data;
+  }
+  return getBarbers();
 };
 
 export const getShopSettings = () => ({
@@ -342,6 +422,45 @@ export const saveAppointments = (appointments) => {
   return appointments;
 };
 
+export const createAppointment = (apptInput) => {
+  const list = getAppointments();
+  const nextNum =
+    list.reduce((max, item) => {
+      const n = Number(String(item.id).replace("AP", ""));
+      return Number.isFinite(n) ? Math.max(max, n) : max;
+    }, 0) + 1;
+
+  const newAppointment = {
+    id: apptInput.id || `AP${String(nextNum).padStart(3, "0")}`,
+    status: apptInput.status || "PENDING",
+    ...apptInput
+  };
+
+  const next = [newAppointment, ...list];
+  saveAppointments(next);
+  sendToApi("/appointments/public", "POST", {
+    appointment_code: newAppointment.id,
+    customer: newAppointment.customer,
+    phone: newAppointment.phone,
+    service: newAppointment.service,
+    staff: newAppointment.staff,
+    date: newAppointment.date,
+    time: newAppointment.time,
+    status: newAppointment.status,
+    amount: newAppointment.amount
+  });
+  return newAppointment;
+};
+
+export const updateAppointmentStatus = (appointmentId, status) => {
+  const next = getAppointments().map((item) =>
+    item.id === appointmentId ? { ...item, status } : item
+  );
+  saveAppointments(next);
+  sendToApi(`/appointments/code/${appointmentId}/status`, "PATCH", { status });
+  return next;
+};
+
 export const getBarbers = () =>
   readJson(STORAGE_KEYS.BARBERS, DEFAULT_BARBERS);
 
@@ -367,12 +486,18 @@ export const addBarber = (barberInput) => {
 
   const next = [...barbers, newBarber];
   saveBarbers(next);
+  sendToApi("/staff/quick", "POST", {
+    staff_code: newBarber.id,
+    name: newBarber.name,
+    role: newBarber.role
+  });
   return next;
 };
 
 export const deleteBarber = (barberId) => {
   const next = getBarbers().filter((b) => b.id !== barberId);
   saveBarbers(next);
+  sendToApi(`/staff/code/${barberId}`, "DELETE");
   return next;
 };
 

@@ -1,5 +1,5 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Scissors,
@@ -13,7 +13,14 @@ import {
   initialInvoices,
   initialServices
 } from "../data";
-import { getAppointments, getBarbers, getShopSettings } from "../store";
+import {
+  createAppointment,
+  getAppointments,
+  getBarbers,
+  getShopSettings,
+  syncAppointmentsFromMysql,
+  syncBarbersFromMysql
+} from "../store";
 
 const APPOINTMENT_KEY = "salon_appointments";
 const INVOICE_KEY = "salon_invoices";
@@ -100,6 +107,11 @@ export default function Booking() {
     invoice: ""
   });
 
+  useEffect(() => {
+    syncAppointmentsFromMysql();
+    syncBarbersFromMysql();
+  }, []);
+
   const [form, setForm] = useState({
     name: "",
     phone: "",
@@ -173,8 +185,8 @@ export default function Booking() {
     const appointmentId = getNextId(appointments, "AP");
     const invoiceId = getNextId(invoices, "HD");
 
-    // Tạo lịch hẹn
-    const newAppointment = {
+    // Tạo lịch hẹn (lưu cả localStorage & MySQL)
+    const newAppointment = createAppointment({
       id: appointmentId,
       customer: form.name.trim(),
       phone: form.phone.trim(),
@@ -184,12 +196,12 @@ export default function Booking() {
       time: form.time,
       status: "PENDING",
       amount
-    };
+    });
 
     // Tạo hóa đơn chưa thanh toán
     const newInvoice = {
       id: invoiceId,
-      appointmentId,
+      appointmentId: newAppointment.id,
       customer: form.name.trim(),
       date: form.date,
       amount,
@@ -198,11 +210,6 @@ export default function Booking() {
     };
 
     try {
-      localStorage.setItem(
-        APPOINTMENT_KEY,
-        JSON.stringify([newAppointment, ...appointments])
-      );
-
       localStorage.setItem(
         INVOICE_KEY,
         JSON.stringify([newInvoice, ...invoices])

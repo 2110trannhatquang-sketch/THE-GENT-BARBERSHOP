@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Wallet, Scissors, ShoppingBag, Calendar } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -12,7 +12,12 @@ import {
 } from "recharts";
 
 import { formatMoney } from "../data";
-import { getAppointments, getOrders } from "../store";
+import {
+  getAppointments,
+  getOrders,
+  syncAppointmentsFromMysql,
+  syncOrdersFromMysql
+} from "../store";
 
 const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
 
@@ -62,8 +67,13 @@ const getDaysOfIsoWeek = (weekStr) => {
 };
 
 export default function Revenue() {
-  const [appointments] = useState(getAppointments);
-  const [orders] = useState(getOrders);
+  const [appointments, setAppointments] = useState(getAppointments);
+  const [orders, setOrders] = useState(getOrders);
+
+  useEffect(() => {
+    syncAppointmentsFromMysql().then(setAppointments);
+    syncOrdersFromMysql().then(setOrders);
+  }, []);
   const [period, setPeriod] = useState("week"); // "week" | "month" | "year"
 
   const now = new Date();

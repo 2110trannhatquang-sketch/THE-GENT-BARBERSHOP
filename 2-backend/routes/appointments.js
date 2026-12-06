@@ -563,4 +563,199 @@ router.patch(
   }
 );
 
+// GET: Danh sách lịch hẹn công khai cho Trang chủ (Tra cứu) & Đặt lịch (Chặn trùng giờ)
+router.get("/public", async (req, res) => {
+  try {
+    const [rows] = await db.query(`
+      SELECT
+        a.appointment_code AS id,
+        c.full_name AS customer,
+        c.phone AS phone,
+        COALESCE(GROUP_CONCAT(sv.service_name SEPARATOR ', '), 'Cắt tóc nam') AS service,
+        COALESCE(s.full_name, 'Chưa phân công') AS staff,
+        DATE_FORMAT(a.appointment_date, '%Y-%m-%d') AS date,
+        TIME_FORMAT(a.start_time, '%H:%i') AS time,
+        a.status,
+        COALESCE(SUM(aps.price), 0) AS amount
+      FROM appointments a
+      JOIN customers c ON c.id = a.customer_id
+      LEFT JOIN staff s ON s.id = a.staff_id
+      LEFT JOIN appointment_services aps ON aps.appointment_id = a.id
+      LEFT JOIN services sv ON sv.id = aps.service_id
+      GROUP BY a.id
+      ORDER BY a.appointment_date DESC, a.start_time DESC
+    `);
+    res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Lỗi lấy lịch hẹn public:", error);
+    res.status(500).json({ success: false, message: "Không thể tải lịch hẹn" });
+  }
+});
+
+// POST: Tạo lịch hẹn từ Trang đặt lịch khách hàng hoặc Admin thêm nhanh
+router.post("/public", async (req, res) => {
+  const {
+    appointment_code,
+    customer,
+    phone,
+    service,
+    staff,
+    date,
+    time,
+    status,
+    amount
+  } = req.body;
+
+  if (!customer || !phone || !date || !time) {
+    return res.status(400).json({
+      success: false,
+      message: "Thiếu thông tin đặt lịch"
+    });
+  }
+
+  let connection;
+  try {
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+
+    // 1. Tìm hoặc tạo khách hàng theo SĐT
+    const cleanPhone = String(phone).trim();
+    const [existingCust] = await connection.query(
+      "SELECT id FROM customers WHERE phone = ? LIMIT 1",
+      [cleanPhone]
+    );
+
+    let customerId;
+    if (existingCust.length > 0) {
+      customerId = existingCust[0].id;
+    } else {
+      const custCode = `KH${Date.now().toString().slice(-6)}`;
+      const [custRes] = await connection.query(
+        "INSERT INTO customers (customer_code, full_name, phone) VALUES (?, ?, ?)",
+        [custCode, String(customer).trim(), cleanPhone]
+      );
+      customerId = custRes.insertId;
+    }
+
+    // 2. Tìm nhân viên theo tên (hoặc lấy thợ đầu tiên đang ACTIVE)
+    let staffId = null;
+    if (staff && staff !== "Không chọn thợ") {
+      const [staffRows] = await connection.query(
+        "SELECT id FROM staff WHERE full_name = ? LIMIT 1",
+        [staff]
+      );
+      if (staffRows.length > 0) staffId = staffRows[0].id;
+    }
+    if (!staffId) {
+      const [anyStaff] = await connection.query(
+        "SELECT id FROM staff WHERE status = 'ACTIVE' ORDER BY id ASC LIMIT 1"
+      );
+      if (anyStaff.length > 0) staffId = anyStaff[0].id;
+    }
+
+    // 3. Tìm dịch vụ theo tên
+    const [svcRows] = await connection.query(
+      "SELECT id, price, duration FROM services WHERE service_name = ? LIMIT 1",
+      [service || "Cắt tóc nam"]
+    );
+    const svc = svcRows[0] || null;
+    const finalAmount = Number(amount || svc?.price || 120000);
+    const duration = Number(svc?.duration || 30);
+
+    // Tính start_time và end_time
+    const [h, m] = String(time).slice(0, 5).split(":").map(Number);
+    const startMins = h * 60 + m;
+    const endMins = startMins + duration;
+    const startTimeSql = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`;
+    const endTimeSql = `${String(Math.floor(endMins / 60)).padStart(2, "0")}:${String(
+      endMins % 60
+    ).padStart(2, "0")}:00`;
+
+    const apCode = appointment_code || generateCode("AP");
+    const allowedStatuses = ["PENDING", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"];
+    const finalStatus = allowedStatuses.includes(status) ? status : "PENDING";
+
+    const [apRes] = await connection.query(
+      `INSERT INTO appointments
+       (appointment_code, customer_id, staff_id, appointment_date, start_time, end_time, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [apCode, customerId, staffId, date, startTimeSql, endTimeSql, finalStatus]
+    );
+
+    const appointmentId = apRes.insertId;
+
+    if (svc) {
+      await connection.query(
+        `INSERT INTO appointment_services (appointment_id, service_id, price, duration)
+         VALUES (?, ?, ?, ?)`,
+        [appointmentId, svc.id, finalAmount, duration]
+      );
+    }
+
+    const invoiceCode = generateCode("HD");
+    await connection.query(
+      `INSERT INTO invoices (invoice_code, appointment_id, total_amount, status)
+       VALUES (?, ?, ?, ?)`,
+      [invoiceCode, appointmentId, finalAmount, finalStatus === "COMPLETED" ? "PAID" : "UNPAID"]
+    );
+
+    await connection.commit();
+    res.status(201).json({
+      success: true,
+      data: { appointment_code: apCode, invoice_code: invoiceCode }
+    });
+  } catch (error) {
+    if (connection) await connection.rollback();
+    console.error("Lỗi tạo lịch hẹn public:", error);
+    res.status(500).json({ success: false, message: "Không thể lưu lịch hẹn vào MySQL" });
+  } finally {
+    if (connection) connection.release();
+  }
+});
+
+// PATCH: Cập nhật trạng thái lịch hẹn theo mã AP... (đồng bộ hóa đơn)
+router.patch(
+  "/code/:code/status",
+  authMiddleware,
+  authorizeRoles("OWNER", "STAFF"),
+  async (req, res) => {
+    try {
+      const { code } = req.params;
+      const { status } = req.body;
+      const allowed = ["PENDING", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"];
+      if (!allowed.includes(status)) {
+        return res.status(400).json({ success: false, message: "Trạng thái không hợp lệ" });
+      }
+
+      await db.query("UPDATE appointments SET status = ? WHERE appointment_code = ?", [
+        status,
+        code
+      ]);
+
+      if (status === "COMPLETED") {
+        await db.query(
+          `UPDATE invoices i
+           JOIN appointments a ON a.id = i.appointment_id
+           SET i.status = 'PAID', i.paid_at = NOW()
+           WHERE a.appointment_code = ?`,
+          [code]
+        );
+      } else if (status === "CANCELLED") {
+        await db.query(
+          `UPDATE invoices i
+           JOIN appointments a ON a.id = i.appointment_id
+           SET i.status = 'VOID'
+           WHERE a.appointment_code = ?`,
+          [code]
+        );
+      }
+
+      res.json({ success: true, message: "Đã cập nhật trạng thái lịch hẹn" });
+    } catch (error) {
+      console.error("Lỗi cập nhật theo mã lịch:", error);
+      res.status(500).json({ success: false, message: "Không thể cập nhật trạng thái" });
+    }
+  }
+);
+
 module.exports = router;

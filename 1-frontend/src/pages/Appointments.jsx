@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Plus,
   Search,
@@ -17,7 +17,10 @@ import {
   addBarber,
   deleteBarber,
   getAppointments,
-  saveAppointments
+  createAppointment,
+  updateAppointmentStatus,
+  syncAppointmentsFromMysql,
+  syncBarbersFromMysql
 } from "../store";
 
 const getToday = () => {
@@ -31,6 +34,11 @@ const getToday = () => {
 export default function Appointments() {
   const [items, setItems] = useState(getAppointments);
   const [barbers, setBarbers] = useState(getBarbers);
+
+  useEffect(() => {
+    syncAppointmentsFromMysql().then(setItems);
+    syncBarbersFromMysql().then(setBarbers);
+  }, []);
 
   const [selectedBarber, setSelectedBarber] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");
@@ -69,11 +77,7 @@ export default function Appointments() {
   }, [items, selectedBarber, statusFilter, query]);
 
   const updateStatus = (id, status) => {
-    const next = items.map((item) =>
-      item.id === id ? { ...item, status } : item
-    );
-    setItems(next);
-    saveAppointments(next);
+    setItems(updateAppointmentStatus(id, status));
   };
 
   const toMinutes = (hhmm) => {
@@ -119,14 +123,7 @@ export default function Appointments() {
       return;
     }
 
-    const nextNum =
-      items.reduce((max, item) => {
-        const n = Number(String(item.id).replace("AP", ""));
-        return Number.isFinite(n) ? Math.max(max, n) : max;
-      }, 0) + 1;
-
-    const newItem = {
-      id: `AP${String(nextNum).padStart(3, "0")}`,
+    createAppointment({
       customer: form.customer.trim(),
       phone: form.phone.trim(),
       service: form.service,
@@ -135,11 +132,9 @@ export default function Appointments() {
       time: form.time,
       status: "CONFIRMED",
       amount: Number(svc?.price || 120000)
-    };
+    });
 
-    const next = [newItem, ...items];
-    setItems(next);
-    saveAppointments(next);
+    setItems(getAppointments());
     setShowModal(false);
     setForm({
       customer: "",

@@ -27,6 +27,10 @@ import {
   createOrder,
   getOrders,
   getAppointments,
+  syncSettingsFromMysql,
+  syncProductsFromMysql,
+  syncOrdersFromMysql,
+  syncAppointmentsFromMysql,
   PAYMENT_METHOD_LABELS,
   ORDER_STATUS_LABELS
 } from "../store";
@@ -72,6 +76,10 @@ export default function Home() {
       setSettings(getShopSettings());
       setProducts(getProducts());
     };
+    syncSettingsFromMysql().then(setSettings);
+    syncProductsFromMysql().then(setProducts);
+    syncAppointmentsFromMysql();
+
     window.addEventListener("storage", syncData);
     window.addEventListener("focus", syncData);
     return () => {

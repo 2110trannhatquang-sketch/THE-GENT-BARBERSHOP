@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Search,
   Plus,
@@ -28,6 +28,8 @@ import {
   deleteProduct,
   createOrder,
   updateOrderStatus,
+  syncOrdersFromMysql,
+  syncProductsFromMysql,
   PAYMENT_METHOD_LABELS,
   ORDER_STATUS_LABELS
 } from "../store";
@@ -47,6 +49,11 @@ export default function Orders() {
   const [activeTab, setActiveTab] = useState("orders");
   const [orders, setOrders] = useState(getOrders);
   const [products, setProducts] = useState(getProducts);
+
+  useEffect(() => {
+    syncOrdersFromMysql().then(setOrders);
+    syncProductsFromMysql().then(setProducts);
+  }, []);
 
   const [channelFilter, setChannelFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState("ALL");

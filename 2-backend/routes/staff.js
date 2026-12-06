@@ -55,6 +55,55 @@ async function checkServices(connection, serviceIds) {
 }
 
 // ==========================================
+// 0. API NHANH CHO DANH SÁCH THỢ CẮT
+// ==========================================
+router.get("/public", async (req, res) => {
+  try {
+    const [rows] = await db.query(
+      `SELECT staff_code AS id, full_name AS name, job_title AS role
+       FROM staff
+       WHERE status = 'ACTIVE'
+       ORDER BY id ASC`
+    );
+    res.json({ success: true, data: rows });
+  } catch (error) {
+    console.error("Lỗi lấy thợ cắt:", error);
+    res.status(500).json({ success: false, message: "Không thể tải danh sách thợ" });
+  }
+});
+
+router.post("/quick", authMiddleware, authorizeRoles("OWNER", "STAFF"), async (req, res) => {
+  try {
+    const { staff_code, name, role } = req.body;
+    if (!name || !name.trim()) {
+      return res.status(400).json({ success: false, message: "Thiếu tên nhân viên" });
+    }
+    const code = staff_code || `NV${Date.now().toString().slice(-4)}`;
+    await db.query(
+      `INSERT INTO staff (staff_code, full_name, job_title, status)
+       VALUES (?, ?, ?, 'ACTIVE')`,
+      [code, name.trim(), role || "Thợ chính"]
+    );
+    res.status(201).json({ success: true, id: code });
+  } catch (error) {
+    console.error("Lỗi thêm thợ nhanh:", error);
+    res.status(500).json({ success: false, message: "Không thể thêm nhân viên" });
+  }
+});
+
+router.delete("/code/:code", authMiddleware, authorizeRoles("OWNER", "STAFF"), async (req, res) => {
+  try {
+    await db.query("UPDATE staff SET status = 'INACTIVE' WHERE staff_code = ?", [
+      req.params.code
+    ]);
+    res.json({ success: true, message: "Đã xóa nhân viên" });
+  } catch (error) {
+    console.error("Lỗi xóa thợ:", error);
+    res.status(500).json({ success: false, message: "Không thể xóa nhân viên" });
+  }
+});
+
+// ==========================================
 // 1. GET: DANH SÁCH NHÂN VIÊN
 // GET /api/staff
 // ==========================================
