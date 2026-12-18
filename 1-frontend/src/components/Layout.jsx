@@ -54,6 +54,22 @@ export default function Layout() {
   }, []);
 
   const token = localStorage.getItem("salon_token");
+
+  useEffect(() => {
+    if (token === "local-admin-token") {
+      fetch("http://localhost:5000/api/test")
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.success) {
+            localStorage.removeItem("salon_token");
+            localStorage.removeItem("salon_user");
+            navigate("/login", { replace: true });
+          }
+        })
+        .catch(() => {});
+    }
+  }, [token, navigate]);
+
   if (!token) {
     return <Navigate to="/login" replace />;
   }
